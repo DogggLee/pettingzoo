@@ -41,7 +41,7 @@ class SimpleEnv(AECEnv):
         max_cycles,
         render_mode=None,
         continuous_actions=False,
-        local_ratio=None,
+        local_ratio=0.4,  # Ronchy test
         dynamic_rescaling=False,
     ):
         super().__init__()
@@ -100,7 +100,7 @@ class SimpleEnv(AECEnv):
             state_dim += obs_dim
             if self.continuous_actions:
                 self.action_spaces[agent.name] = spaces.Box(
-                    low=0, high=1, shape=(space_dim,)
+                    low=-1, high=1, shape=(space_dim,) # ronchy 0 -> -1
                 )
             else:
                 self.action_spaces[agent.name] = spaces.Discrete(space_dim)
@@ -182,13 +182,13 @@ class SimpleEnv(AECEnv):
                     action //= mdim
             if not agent.silent:
                 scenario_action.append(action)
-            self._set_action(scenario_action, agent, self.action_spaces[agent.name])
+            self._set_action(scenario_action, agent, self.action_spaces[agent.name])  #执行 n 次， 为每个agent都设置动作。 把action和agent连接
 
-        self.world.step()
+        self.world.step()  # 为每一个agent执行动作  在core.py中，底层step()函数
 
         global_reward = 0.0
         if self.local_ratio is not None:
-            global_reward = float(self.scenario.global_reward(self.world))
+            global_reward = float(self.scenario.global_reward(self.world)) # 合作奖励， 官方在simple_tag中未定义该函数
 
         for agent in self.world.agents:
             agent_reward = float(self.scenario.reward(agent, self.world))
@@ -204,12 +204,10 @@ class SimpleEnv(AECEnv):
 
     # set env action for a particular agent
     def _set_action(self, action, agent, action_space, time=None):
-        agent.action.u = np.zeros(self.world.dim_p)
-        agent.action.c = np.zeros(self.world.dim_c)
-
+        agent.action.u = np.zeros(self.world.dim_p) # default:2
+        agent.action.c = np.zeros(self.world.dim_c) # default:2
         if agent.movable:
-            # physical action
-            agent.action.u = np.zeros(self.world.dim_p)
+            agent.action.u = np.zeros(self.world.dim_p) # default:2
             if self.continuous_actions:
                 # Process continuous action as in OpenAI MPE
                 # Note: this ordering preserves the same movement direction as in the discrete case
@@ -230,7 +228,7 @@ class SimpleEnv(AECEnv):
                 sensitivity = agent.accel
             agent.action.u *= sensitivity
             action = action[1:]
-        if not agent.silent:
+        if not agent.silent:  # 默认为True，这里被跳过。
             # communication action
             if self.continuous_actions:
                 agent.action.c = action[0]
@@ -253,7 +251,13 @@ class SimpleEnv(AECEnv):
         next_idx = (current_idx + 1) % self.num_agents
         self.agent_selection = self._agent_selector.next()
 
+        # print("self.steps:",self.steps)
+        # print("before update-> self.current_actions[{}]={}".format(current_idx,self.current_actions[current_idx]))
+        # print("action:", action)
+
         self.current_actions[current_idx] = action
+
+        # print("Updated-> self.current_actions[{}]={}".format(current_idx, self.current_actions[current_idx]))
 
         if next_idx == 0:
             self._execute_world_step()
@@ -284,6 +288,36 @@ class SimpleEnv(AECEnv):
             return
 
         self.enable_render(self.render_mode)
+
+        # 添加事件处理, 解决windows渲染报错
+        """
+        Mac 上不需要特别处理事件是因为 macOS 的窗口管理系统和事件处理机制与 Windows 不同。Mac 系统有更好的窗口管理机制，即使不处理事件队列也不会导致程序无响应。
+         这样的设计可以：
+                1. 在 Windows 上避免无响应
+                2. 在 Mac 上也能正常工作
+                3. 提供更好的用户体验（比如正确响应窗口关闭按钮）
+                所以建议保留这段事件处理代码，这样你的程序在任何平台上都能正常工作。
+        """
+         # Add event handling to fix rendering issues on Windows
+        """
+        On macOS, special event handling is not required because the window management system and event handling mechanism 
+        differ from Windows. macOS has a better window management system that doesn't cause the program to become unresponsive 
+        even without processing the event queue.
+        This design can:
+                1. Prevent unresponsiveness on Windows
+                2. Work properly on Mac as well
+                3. Provide better user experience (e.g., correctly responding to window close button)
+                Therefore, it's recommended to keep this event handling code so your program works properly on any platform.
+        """
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                return
+            if event.type == pygame.WINDOWCLOSE:
+                pygame.quit()
+                return
+        pygame.event.pump()  # 确保事件系统正常运行
+        #--------
 
         self.draw()
         if self.render_mode == "rgb_array":

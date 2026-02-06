@@ -233,13 +233,12 @@ class Scenario(BaseScenario):
         for p in range(world.dim_p):
             x = abs(agent.state.p_pos[p])
             rew -= bound(x)
-
         return rew
 
     def adversary_reward(self, agent, world):
         # Adversaries are rewarded for collisions with agents
         rew = 0
-        shape = False
+        shape = True
         agents = self.good_agents(world)
         adversaries = self.adversaries(world)
         if (
@@ -255,7 +254,55 @@ class Scenario(BaseScenario):
                 for adv in adversaries:
                     if self.is_collision(ag, adv):
                         rew += 10
+        def bound(x):
+            if x < 0.9:
+                return 0
+            if x < 1.0:
+                return (x - 0.9) * 10
+            return min(np.exp(2 * x - 2), 10)
+
+        for p in range(world.dim_p):
+            x = abs(agent.state.p_pos[p])
+            rew -= bound(x)
         return rew
+    
+    def global_reward(self, world):
+        """
+            计算全局奖励，鼓励追捕者合作追捕逃避者
+            奖励公式: r = sum([collision(0,i) - dist(0,i)]) - v0, i=1,2,3
+            其中:
+            - collision(0,i): 逃避者与追捕者i的碰撞奖励
+            - dist(0,i): 逃避者与追捕者i的距离
+            - v0: 逃避者的速度（作为惩罚项）
+        """
+        global_rew = 0.0
+        agents = self.good_agents(world)      # 逃跑者
+        adversaries = self.adversaries(world)  # 围捕者
+
+        # 对每个逃避者计算奖励(通常只有一个)
+        for agent in agents:
+            # 累加每个追捕者与逃避者的交互奖励
+            for adv in adversaries:
+                # 计算碰撞奖励
+                collision_reward = 1.0 if self.is_collision(agent, adv) else 0.0
+
+                # 计算距离惩罚 (距离越小，惩罚越小)
+                distance = np.linalg.norm(agent.state.p_pos - adv.state.p_pos)
+                distance_penalty = distance / 1 # 地图大小 ，归一化[0,1]
+
+                # 累加到全局奖励
+                global_rew += (collision_reward - distance_penalty)
+
+            # 减去逃避者速度惩罚项 (速度越快惩罚越大)
+            evader_speed = np.linalg.norm(agent.state.p_vel)
+
+            global_rew -= evader_speed
+
+            # 额外奖励：全部追捕者都接近逃避者时
+            if all(np.sqrt(np.sum(np.square(agent.state.p_pos - adv.state.p_pos))) < 0.2 for adv in adversaries):
+                global_rew += 10.0  # 围捕成功的额外奖励
+
+        return global_rew
 
     def observation(self, agent, world):
         # get positions of all entities in this agent's reference frame
